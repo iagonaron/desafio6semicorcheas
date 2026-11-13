@@ -800,8 +800,31 @@ function buildLeyenda(seed){
   return {key,systems,noBonus:true,clefs};
 }
 
+/* ===== (13-nov-2026, Iago) TIEMPO VÁLIDO del Desafío → suite_actividad_terminada ('desafio-ge') =====
+   · p_segundos = lo que SUENA (cuenta atrás + 20 compases + bonus, desde «Tocar» hasta que acaba o se para) + 120 s de cortesía UNA vez por ejercicio; tope 480 s.
+   · solo si el ejercicio llegó a sonar (≥ 15 s). Una llamada por ejercicio: al cambiar de ejercicio (dado / otro nivel) o al cerrar la pestaña.
+   · cuenta: cookie lm_cta_ge, sesión validada (lmeav_session) o ?cuenta=. Sin cuenta no se envía. Reintento si falla la red (lm_des_pend). */
+const DS={sig:'',suena:0,t0:0};
+const DS_SB='https://woiptkyrxkbpnvioypit.supabase.co', DS_AN='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndvaXB0a3lyeGticG52aW95cGl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY0NzI2ODYsImV4cCI6MjA5MjA0ODY4Nn0.B2nKgj5rD0rkdLeMIrd9KgD8lUPWsBT4Y7aCtmnvbjA';
+function dsCuenta(){ try{ const m=/(?:^|;\s*)lm_cta_ge=([0-9a-fA-F-]{36})/.exec(document.cookie||''); if(m) return m[1];
+  const ses=JSON.parse(localStorage.getItem('lmeav_session')||'null'); if(ses&&ses.id&&ses.estado==='validado') return ses.id;
+  const q=new URLSearchParams(location.search).get('cuenta'); if(q&&/^[0-9a-f-]{36}$/i.test(q)) return q; }catch(e){} return null; }
+function dsSig(){ return currentLevel+':'+(currentLevel==='principiante'?princKeyIndex:currentLevel==='intermedio'?interSeed:currentLevel==='avanzado'?advSeed:legSeed); }
+function dsCierraTramo(){ if(DS.t0){ DS.suena+=(performance.now()-DS.t0)/1000; DS.t0=0; } }
+function dsPost(b){ return fetch(DS_SB+'/rest/v1/rpc/suite_actividad_terminada',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json',apikey:DS_AN,Authorization:'Bearer '+DS_AN},body:JSON.stringify(b)}).then(r=>{ if(!r.ok) throw new Error('http'+r.status); }); }
+function dsPend(){ try{ return JSON.parse(localStorage.getItem('lm_des_pend')||'[]'); }catch(e){ return []; } }
+function dsGuarda(a){ try{ localStorage.setItem('lm_des_pend',JSON.stringify(a.slice(-10))); }catch(e){} }
+function dsEnvia(){ dsCierraTramo(); const suena=DS.suena; DS.suena=0;
+  if(suena<15 || window.__SUITE_ALUMNO) return; const cta=dsCuenta(); if(!cta) return;
+  const tot=Math.min(480,Math.round(suena)+120);
+  const b={p_cuenta_id:cta,p_app:'desafio-ge',p_segundos:tot,p_detalle:{max:480,maximo:tot>=480,modo:'desafio','f:suena':Math.round(suena)}};
+  try{ dsPost(b).catch(()=>{ const a=dsPend(); a.push(b); dsGuarda(a); }); }catch(e){} }
+function dsCambio(){ const n=dsSig(); if(DS.sig && DS.sig!==n) dsEnvia(); DS.sig=n; }
+(function(){ const a=dsPend(); if(!a.length) return; dsGuarda([]); a.forEach(b=>{ try{ dsPost(b).catch(()=>{ const x=dsPend(); x.push(b); dsGuarda(x); }); }catch(e){} }); })();
+window.addEventListener('pagehide',dsEnvia);
+
 function setLevel(level){
-  currentLevel=level;
+  currentLevel=level; dsCambio();
   document.querySelectorAll('#levels button').forEach(b=>b.classList.toggle('active',b.dataset.level===level));
   const hint=document.getElementById('hint');
   if(level==='principiante'){
@@ -892,7 +915,7 @@ function clearCountdownOverlay(){
   if(cd){ cd.classList.remove('on'); const n=document.getElementById('countdownNum'); if(n)n.textContent=''; }
 }
 function stopMetronome(){
-  playing=false;
+  playing=false; dsCierraTramo();
   if(metroTimer){clearTimeout(metroTimer);metroTimer=null;}
   clearHighlight();
   clearCountdownOverlay();
@@ -904,7 +927,7 @@ function stopMetronome(){
 }
 function startMetronome(){
   if(!MEASURES.length) return;
-  playing=true;
+  playing=true; if(!DS.t0) DS.t0=performance.now();
   const pb=document.getElementById('playBtn');
   pb.innerHTML=PAUSE_SVG; pb.classList.add('playing'); pb.title='Parar';
   pb.style.setProperty('--pulse-ms',(60000/BPM)+'ms');
